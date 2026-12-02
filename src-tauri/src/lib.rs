@@ -37,6 +37,8 @@ pub fn run() {
                     .title("DisQuest")
                     .inner_size(980.0, 640.0)
                     .min_inner_size(820.0, 540.0)
+                    .max_inner_size(980.0, 640.0)
+                    .maximizable(false)
                     .decorations(false)
                     .resizable(true)
                     .center();

@@ -15,6 +15,7 @@
     | 'gamepad'
     | 'arrow-up'
     | 'arrow-down'
+    | 'chevron-down'
     | 'check'
     | 'queue';
 
@@ -98,6 +99,14 @@
       d="M8 3.8v8.4M4.5 8.8L8 12.2l3.5-3.4"
       stroke="currentColor"
       stroke-width="1.4"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+  {:else if name === 'chevron-down'}
+    <path
+      d="M4.2 6.2L8 10l3.8-3.8"
+      stroke="currentColor"
+      stroke-width="1.5"
       stroke-linecap="round"
       stroke-linejoin="round"
     />

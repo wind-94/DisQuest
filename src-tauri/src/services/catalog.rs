@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::RwLock;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
@@ -10,6 +11,7 @@ use crate::models::game::{CatalogStatus, DetectableGame, GameExecutable};
 const DISCORD_DETECTABLE_URL: &str = "https://discord.com/api/v10/applications/detectable";
 const DISCORD_NON_GAMES_URL: &str =
     "https://discord.com/api/v10/applications/non-games/detectable";
+const CACHE_MAX_AGE: Duration = Duration::from_secs(12 * 60 * 60);
 
 #[derive(Debug, Deserialize)]
 struct RawDetectableApp {
@@ -60,10 +62,18 @@ impl CatalogService {
 
     pub fn status(&self) -> CatalogStatus {
         let count = self.entries.read().map(|guard| guard.len()).unwrap_or(0);
+        let has_cache = self.cache_file.exists();
+        let last_updated_ms = cache_modified_ms(&self.cache_file);
+        let is_stale = count == 0
+            || last_updated_ms
+                .map(|ms| is_timestamp_older_than(ms, CACHE_MAX_AGE))
+                .unwrap_or(true);
         CatalogStatus {
             total_games: count,
             cache_path: self.cache_file.to_string_lossy().into_owned(),
-            has_cache: self.cache_file.exists(),
+            has_cache,
+            is_stale,
+            last_updated_ms,
         }
     }
 
@@ -206,6 +216,21 @@ fn build_index(games: Vec<DetectableGame>) -> Vec<IndexedGame> {
             }
         })
         .collect()
+}
+
+fn cache_modified_ms(path: &PathBuf) -> Option<u64> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    let elapsed = modified.duration_since(UNIX_EPOCH).ok()?;
+    Some(elapsed.as_millis() as u64)
+}
+
+fn is_timestamp_older_than(modified_ms: u64, max_age: Duration) -> bool {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    now_ms.saturating_sub(modified_ms) >= max_age.as_millis() as u64
 }
 
 fn load_cache_from_disk(path: &PathBuf) -> Vec<DetectableGame> {

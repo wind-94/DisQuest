@@ -1,21 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import Icon from '../ui/Icon.svelte';
-  import { appState } from '../../state/appState.svelte';
-  import {
-    closeWindow,
-    minimizeWindow,
-    readMaximizedState,
-    toggleMaximizeWindow
-  } from '../../services/windowControls';
-
-  onMount(async () => {
-    appState.isMaximized = await readMaximizedState();
-  });
-
-  async function handleToggleMaximize(): Promise<void> {
-    appState.isMaximized = await toggleMaximizeWindow();
-  }
+  import { closeWindow, minimizeWindow } from '../../services/windowControls';
 </script>
 
 <header class="titlebar" data-tauri-drag-region>
@@ -32,14 +17,6 @@
       onclick={() => minimizeWindow()}
     >
       <Icon name="minimize" size={12} />
-    </button>
-    <button
-      type="button"
-      class="win-btn"
-      aria-label={appState.isMaximized ? 'Restore window' : 'Maximize window'}
-      onclick={handleToggleMaximize}
-    >
-      <Icon name={appState.isMaximized ? 'restore' : 'maximize'} size={11} />
     </button>
     <button
       type="button"

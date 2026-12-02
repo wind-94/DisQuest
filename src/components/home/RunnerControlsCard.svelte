@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../ui/Icon.svelte';
   import MinutesStepper from '../ui/MinutesStepper.svelte';
+  import GameExeSelector from './GameExeSelector.svelte';
   import { catalogState } from '../../state/catalogState.svelte';
   import { sessionState } from '../../state/sessionState.svelte';
   import type { DurationPresetKey } from '../../types/session';
@@ -13,6 +14,7 @@
   ];
 
   let selected = $derived(catalogState.selectedGame);
+  let exeOptions = $derived(catalogState.selectedGameExecutables);
   let isSelectedRunning = $derived(
     selected ? sessionState.isGameRunning(selected.id) : false
   );
@@ -45,15 +47,13 @@
   </div>
 
   {#if selected}
-    <div class="selected-banner">
-      <div class="selected-title-row">
-        <span class="selected-name">{selected.name}</span>
-        {#if selected.verified}
-          <Icon name="verified" size={13} />
-        {/if}
-      </div>
-      <span class="selected-exe">{catalogState.selectedExeName}</span>
-    </div>
+    <GameExeSelector
+      game={selected}
+      selectedExe={catalogState.selectedExeName}
+      executables={exeOptions}
+      disabled={isSelectedRunning}
+      onSelectExe={(exeName) => catalogState.setSelectedExe(selected.id, exeName)}
+    />
   {:else}
     <p class="card-sub">Select a game on the left to start simulation.</p>
   {/if}
@@ -161,36 +161,6 @@
     margin: 0;
     font-size: 12.5px;
     color: var(--text-secondary);
-  }
-
-  .selected-banner {
-    padding: 9px 11px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border-default);
-    background: var(--bg-canvas);
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .selected-title-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .selected-name {
-    font-size: 13.5px;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
-
-  .selected-exe {
-    font-size: 12px;
-    color: var(--text-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   .preset-block {

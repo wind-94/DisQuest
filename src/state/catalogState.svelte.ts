@@ -6,7 +6,7 @@ import {
   refreshCatalog as refreshCatalogIpc,
   searchCatalog as searchCatalogIpc
 } from '../services/tauriBridge';
-import type { DetectableGame } from '../types/game';
+import type { DetectableGame, GameExecutable } from '../types/game';
 import { appState } from './appState.svelte';
 
 const SAVED_GAMES_KEY = 'disquest.savedGames.v1';
@@ -23,19 +23,37 @@ function loadSavedGames(): DetectableGame[] {
   }
 }
 
+function getWinExeList(game: DetectableGame): GameExecutable[] {
+  const winOnly = game.executables.filter((exe) => exe.os === 'win32');
+  const source = winOnly.length > 0 ? winOnly : game.executables;
+  const seen = new Set<string>();
+  const deduped: GameExecutable[] = [];
+
+  for (const exe of source) {
+    const key = exe.name.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      deduped.push(exe);
+    }
+  }
+
+  deduped.sort((a, b) => Number(a.isLauncher) - Number(b.isLauncher));
+  return deduped;
+}
+
 function getPrimaryWinExe(game: DetectableGame): string {
-  const nonLauncher = game.executables.find((exe) => exe.os === 'win32' && !exe.isLauncher);
-  const fallback = game.executables.find((exe) => exe.os === 'win32') ?? game.executables[0];
-  return (nonLauncher ?? fallback)?.name ?? 'unknown.exe';
+  return getWinExeList(game)[0]?.name ?? 'unknown.exe';
 }
 
 class CatalogState {
   /** User's personal Games list shown on Home — starts empty until searched & added. */
   myGames = $state<DetectableGame[]>(loadSavedGames());
   selectedGameId = $state<string | null>(null);
+  selectedExeByGame = $state<Record<string, string>>({});
   isRefreshing = $state(false);
   catalogCount = $state<number>(isTauriRuntime() ? 0 : MOCK_DETECTABLE_GAMES.length);
   cachePath = $state<string>('');
+  lastUpdatedMs = $state<number | null>(null);
   catalogError = $state<string | null>(null);
   searchResults = $state<DetectableGame[]>([]);
 
@@ -52,18 +70,39 @@ class CatalogState {
     () => this.myGames.find((game) => game.id === this.selectedGameId) ?? null
   );
 
-  selectedExeName = $derived.by(() =>
-    this.selectedGame ? getPrimaryWinExe(this.selectedGame) : '—'
+  selectedGameExecutables = $derived.by(() =>
+    this.selectedGame ? getWinExeList(this.selectedGame) : []
   );
+
+  selectedExeName = $derived.by(() =>
+    this.selectedGame ? this.getSelectedExe(this.selectedGame) : '—'
+  );
+
+  lastUpdatedLabel = $derived.by(() => {
+    if (this.lastUpdatedMs === null) return 'Not synced yet';
+    const date = new Date(this.lastUpdatedMs);
+    const now = new Date();
+    const sameDay =
+      date.getFullYear() === now.getFullYear() &&
+      date.getMonth() === now.getMonth() &&
+      date.getDate() === now.getDate();
+
+    const timeText = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (sameDay) return `Today, ${timeText}`;
+
+    const dayText = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return `${dayText}, ${timeText}`;
+  });
 
   async initBackendCatalog(): Promise<void> {
     try {
       const status = await getCatalogStatus();
       this.catalogCount = status.totalGames;
       this.cachePath = status.cachePath;
+      this.lastUpdatedMs = status.lastUpdatedMs;
 
-      if (!status.hasCache || status.totalGames === 0) {
-        await this.refreshCatalog();
+      if (!status.hasCache || status.totalGames === 0 || status.isStale) {
+        void this.refreshCatalog();
       }
     } catch (err) {
       this.catalogError = err instanceof Error ? err.message : String(err);
@@ -161,6 +200,22 @@ class CatalogState {
     return getPrimaryWinExe(game);
   }
 
+  getSelectedExe(game: DetectableGame): string {
+    const custom = this.selectedExeByGame[game.id];
+    const options = getWinExeList(game);
+    if (custom && options.some((exe) => exe.name === custom)) {
+      return custom;
+    }
+    return options[0]?.name ?? 'unknown.exe';
+  }
+
+  setSelectedExe(gameId: string, exeName: string): void {
+    this.selectedExeByGame = {
+      ...this.selectedExeByGame,
+      [gameId]: exeName
+    };
+  }
+
   async refreshCatalog(): Promise<void> {
     if (this.isRefreshing) return;
     this.isRefreshing = true;
@@ -177,6 +232,7 @@ class CatalogState {
       const status = await refreshCatalogIpc();
       this.catalogCount = status.totalGames;
       this.cachePath = status.cachePath;
+      this.lastUpdatedMs = status.lastUpdatedMs;
       if (appState.searchQuery.trim()) {
         await this.runSearch(appState.searchQuery);
       }
@@ -190,6 +246,7 @@ class CatalogState {
   async clearCache(): Promise<void> {
     if (!isTauriRuntime()) {
       this.catalogCount = 0;
+      this.lastUpdatedMs = null;
       return;
     }
 
@@ -197,6 +254,7 @@ class CatalogState {
       const status = await clearCatalogCache();
       this.catalogCount = status.totalGames;
       this.cachePath = status.cachePath;
+      this.lastUpdatedMs = status.lastUpdatedMs;
       this.searchResults = [];
     } catch (err) {
       this.catalogError = err instanceof Error ? err.message : String(err);

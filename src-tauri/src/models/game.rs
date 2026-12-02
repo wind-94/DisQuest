@@ -28,4 +28,6 @@ pub struct CatalogStatus {
     pub total_games: usize,
     pub cache_path: String,
     pub has_cache: bool,
+    pub is_stale: bool,
+    pub last_updated_ms: Option<u64>,
 }

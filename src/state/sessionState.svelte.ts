@@ -10,7 +10,8 @@ import type {
   ActiveSession,
   DiscordConnectionStatus,
   DurationPresetKey,
-  QueueItem
+  QueueItem,
+  QueueRunMode
 } from '../types/session';
 
 export function formatClock(totalSeconds: number): string {
@@ -42,6 +43,7 @@ class SessionState {
 
   activeSessions = $state<ActiveSession[]>([]);
   queue = $state<QueueItem[]>([]);
+  queueMode = $state<QueueRunMode>('sequential');
   isQueueRunning = $state(false);
 
   private ticker: ReturnType<typeof setInterval> | null = null;
@@ -57,6 +59,7 @@ class SessionState {
   activeCount = $derived(this.activeSessions.length);
   isRunning = $derived(this.activeSessions.length > 0);
   queueCount = $derived(this.queue.length);
+  queueActiveSessions = $derived(this.activeSessions.filter((session) => session.fromQueue));
 
   selectedDurationSeconds = $derived.by<number | null>(() => {
     if (this.preset === '16m30s') return 16 * 60 + 30;
@@ -91,6 +94,10 @@ class SessionState {
 
   setCustomMinutes(minutes: number): void {
     this.customMinutes = Number.isFinite(minutes) ? Math.max(1, Math.min(240, minutes)) : 20;
+  }
+
+  setQueueMode(mode: QueueRunMode): void {
+    this.queueMode = mode;
   }
 
   syncBehaviorFlags(flags: {
@@ -168,7 +175,10 @@ class SessionState {
     this.activeSessions = this.activeSessions.filter((s) => s.gameId !== gameId);
 
     if (target?.fromQueue) {
-      this.isQueueRunning = false;
+      const hasRemainingQueueRuns = this.activeSessions.some((s) => s.fromQueue);
+      if (!hasRemainingQueueRuns) {
+        this.isQueueRunning = false;
+      }
     }
 
     if (this.activeSessions.length === 0) {
@@ -194,6 +204,22 @@ class SessionState {
         await stopAllRunners(this.autoCleanTempFiles);
       } catch (err) {
         this.runnerError = err instanceof Error ? err.message : String(err);
+      }
+    }
+  }
+
+  async stopQueue(): Promise<void> {
+    const queueSessions = this.activeSessions.filter((s) => s.fromQueue);
+    this.activeSessions = this.activeSessions.filter((s) => !s.fromQueue);
+    this.isQueueRunning = false;
+
+    if (this.activeSessions.length === 0) {
+      this.clearTicker();
+    }
+
+    if (isTauriRuntime()) {
+      for (const session of queueSessions) {
+        await stopGameRunner(session.gameId, this.autoCleanTempFiles).catch(() => {});
       }
     }
   }
@@ -230,25 +256,34 @@ class SessionState {
 
   async clearQueue(): Promise<void> {
     this.queue = [];
-    const queueSessions = this.activeSessions.filter((s) => s.fromQueue);
-    this.activeSessions = this.activeSessions.filter((s) => !s.fromQueue);
-    this.isQueueRunning = false;
-
-    if (this.activeSessions.length === 0) {
-      this.clearTicker();
-    }
-
-    if (isTauriRuntime()) {
-      for (const s of queueSessions) {
-        await stopGameRunner(s.gameId, this.autoCleanTempFiles).catch(() => {});
-      }
-    }
+    await this.stopQueue();
   }
 
   startQueue(): void {
     if (this.queue.length === 0) return;
     this.isQueueRunning = true;
+
+    if (this.queueMode === 'parallel') {
+      const items = [...this.queue];
+      this.queue = [];
+      for (const item of items) {
+        void this.launchQueueItem(item);
+      }
+      return;
+    }
+
     void this.advanceQueue();
+  }
+
+  private async launchQueueItem(item: QueueItem): Promise<void> {
+    const gameStub: DetectableGame = {
+      id: item.gameId,
+      name: item.name,
+      verified: item.verified,
+      executables: [{ os: 'win32', name: item.exeName, isLauncher: false }]
+    };
+
+    await this.startGame(gameStub, item.exeName, item.durationSeconds, true);
   }
 
   private async advanceQueue(): Promise<void> {
@@ -262,14 +297,7 @@ class SessionState {
     }
 
     this.queue = rest;
-    const gameStub: DetectableGame = {
-      id: next.gameId,
-      name: next.name,
-      verified: next.verified,
-      executables: [{ os: 'win32', name: next.exeName, isLauncher: false }]
-    };
-
-    await this.startGame(gameStub, next.exeName, next.durationSeconds, true);
+    await this.launchQueueItem(next);
   }
 
   private ensureTicker(): void {
@@ -306,9 +334,9 @@ class SessionState {
       }
 
       if (finished.some((s) => s.fromQueue)) {
-        if (this.isQueueRunning && this.queue.length > 0) {
+        if (this.queueMode === 'sequential' && this.isQueueRunning && this.queue.length > 0) {
           void this.advanceQueue();
-        } else {
+        } else if (!this.activeSessions.some((s) => s.fromQueue)) {
           this.isQueueRunning = false;
         }
       }

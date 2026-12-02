@@ -72,7 +72,7 @@
       <div class="cache-info">
         <h2 class="card-title">Portable Catalog Cache</h2>
         <p class="card-sub tabular">
-          {catalogState.catalogCount.toLocaleString()} games indexed
+          {catalogState.catalogCount.toLocaleString()} games indexed · Last updated {catalogState.lastUpdatedLabel}
           {settingsState.cacheClearedAt ? ` · Cleared at ${settingsState.cacheClearedAt}` : ''}
         </p>
         {#if catalogState.cachePath}

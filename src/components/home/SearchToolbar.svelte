@@ -132,7 +132,7 @@
       type="button"
       class="tool-btn"
       class:spinning={catalogState.isRefreshing}
-      title="Refresh Discord game index"
+      title={`Refresh Discord game index (Last updated: ${catalogState.lastUpdatedLabel})`}
       onclick={() => catalogState.refreshCatalog()}
     >
       <span class="refresh-icon">

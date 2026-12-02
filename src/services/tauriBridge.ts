@@ -5,6 +5,8 @@ export interface CatalogStatus {
   totalGames: number;
   cachePath: string;
   hasCache: boolean;
+  isStale: boolean;
+  lastUpdatedMs: number | null;
 }
 
 export interface DiscordStatus {

@@ -20,15 +20,24 @@ pub struct RunnerService {
     games_dir: PathBuf,
     base_runner: PathBuf,
     active: Mutex<HashMap<String, ActiveChild>>,
+    #[cfg(target_os = "windows")]
+    job: Option<WinJobObject>,
 }
 
 impl RunnerService {
     pub fn new(games_dir: PathBuf, base_runner: PathBuf) -> Self {
         let _ = write_base_runner(&base_runner);
+        // Clean any leftover temp game folders from a previous crash/force-close
+        if games_dir.exists() {
+            let _ = fs::remove_dir_all(&games_dir);
+            let _ = fs::create_dir_all(&games_dir);
+        }
         Self {
             games_dir,
             base_runner,
             active: Mutex::new(HashMap::new()),
+            #[cfg(target_os = "windows")]
+            job: WinJobObject::create(),
         }
     }
 
@@ -71,6 +80,11 @@ impl RunnerService {
             .spawn()
             .map_err(|err| format!("Failed to launch dummy process: {err}"))?;
         let pid = child.id();
+
+        #[cfg(target_os = "windows")]
+        if let Some(job) = &self.job {
+            job.assign(&child);
+        }
 
         let rpc_slot = Arc::new(Mutex::new(None));
         let rpc_slot_bg = Arc::clone(&rpc_slot);
@@ -269,4 +283,68 @@ fn sanitize_relative_exe(raw: &str) -> Result<PathBuf, String> {
     }
 
     Ok(clean)
+}
+
+#[cfg(target_os = "windows")]
+struct WinJobObject(windows::Win32::Foundation::HANDLE);
+
+#[cfg(target_os = "windows")]
+unsafe impl Send for WinJobObject {}
+#[cfg(target_os = "windows")]
+unsafe impl Sync for WinJobObject {}
+
+#[cfg(target_os = "windows")]
+impl WinJobObject {
+    fn create() -> Option<Self> {
+        use windows::Win32::System::JobObjects::{
+            CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+
+        let handle = unsafe { CreateJobObjectW(None, None) }.ok()?;
+        if handle.is_invalid() {
+            return None;
+        }
+
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
+        let ok = unsafe {
+            SetInformationJobObject(
+                handle,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+
+        if ok.is_err() {
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(handle);
+            }
+            return None;
+        }
+
+        Some(Self(handle))
+    }
+
+    fn assign(&self, child: &Child) {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::AssignProcessToJobObject;
+
+        let child_handle = HANDLE(child.as_raw_handle());
+        unsafe {
+            let _ = AssignProcessToJobObject(self.0, child_handle);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for WinJobObject {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
 }

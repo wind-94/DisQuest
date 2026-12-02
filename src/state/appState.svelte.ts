@@ -2,7 +2,6 @@ import type { NavTab } from '../types/navigation';
 
 class AppState {
   activeTab = $state<NavTab>('home');
-  isMaximized = $state(false);
   searchQuery = $state('');
   customExeModalOpen = $state(false);
 

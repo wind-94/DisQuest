@@ -18,7 +18,7 @@
     {#each catalogState.myGames as game (game.id)}
       <GameRow
         {game}
-        exeName={catalogState.getPrimaryExe(game)}
+        exeName={catalogState.getSelectedExe(game)}
         selected={catalogState.selectedGameId === game.id}
         running={sessionState.isGameRunning(game.id)}
         onSelect={(id) => catalogState.selectGame(id)}

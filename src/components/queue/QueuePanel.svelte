@@ -16,10 +16,31 @@
 
     <div class="header-actions">
       {#if sessionState.queueCount > 0}
-        <button type="button" class="ghost-btn" onclick={() => sessionState.clearQueue()}>
+        <button type="button" class="ghost-btn" onclick={() => void sessionState.clearQueue()}>
           Clear All
         </button>
       {/if}
+
+      <div class="mode-switch" role="group" aria-label="Queue run mode">
+        <button
+          type="button"
+          class="mode-btn"
+          class:active={sessionState.queueMode === 'sequential'}
+          disabled={sessionState.isQueueRunning}
+          onclick={() => sessionState.setQueueMode('sequential')}
+        >
+          One by One
+        </button>
+        <button
+          type="button"
+          class="mode-btn"
+          class:active={sessionState.queueMode === 'parallel'}
+          disabled={sessionState.isQueueRunning}
+          onclick={() => sessionState.setQueueMode('parallel')}
+        >
+          All at Once
+        </button>
+      </div>
 
       <button
         type="button"
@@ -28,7 +49,7 @@
         disabled={!sessionState.isQueueRunning && sessionState.queueCount === 0}
         onclick={() =>
           sessionState.isQueueRunning
-            ? sessionState.stopAll()
+            ? void sessionState.stopQueue()
             : sessionState.startQueue()}
       >
         <Icon name={sessionState.isQueueRunning ? 'stop' : 'play'} size={13} />
@@ -37,19 +58,22 @@
     </div>
   </div>
 
-  {#if sessionState.primarySession}
-    {@const active = sessionState.primarySession}
-    <div class="active-banner">
-      <div class="active-left">
-        <span class="live-dot"></span>
-        <span class="active-text">
-          Running <strong>{active.name}</strong>
-          <span class="active-exe">({active.exeName})</span>
-        </span>
-      </div>
-      <span class="active-timer tabular">
-        {formatSessionTime(active)}{active.durationSeconds === null ? ' · ∞' : ''}
-      </span>
+  {#if sessionState.queueActiveSessions.length > 0}
+    <div class="active-list">
+      {#each sessionState.queueActiveSessions as active (active.gameId)}
+        <div class="active-banner">
+          <div class="active-left">
+            <span class="live-dot"></span>
+            <span class="active-text">
+              Running <strong>{active.name}</strong>
+              <span class="active-exe">({active.exeName})</span>
+            </span>
+          </div>
+          <span class="active-timer tabular">
+            {formatSessionTime(active)}{active.durationSeconds === null ? ' · ∞' : ''}
+          </span>
+        </div>
+      {/each}
     </div>
   {/if}
 
@@ -60,7 +84,11 @@
           <Icon name="queue" size={18} />
         </div>
         <p class="empty-title">Queue is empty</p>
-        <p class="empty-sub">Add games from Home to run them back-to-back automatically.</p>
+        <p class="empty-sub">
+          {sessionState.queueMode === 'parallel'
+            ? 'Add games from Home to launch all of them simultaneously.'
+            : 'Add games from Home to run them back-to-back automatically.'}
+        </p>
         <button type="button" class="browse-btn" onclick={() => appState.setTab('home')}>
           Browse Games
         </button>
@@ -132,6 +160,41 @@
     gap: 8px;
   }
 
+  .mode-switch {
+    display: inline-flex;
+    align-items: center;
+    height: 34px;
+    padding: 3px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-default);
+    background: var(--bg-canvas);
+    gap: 2px;
+  }
+
+  .mode-btn {
+    height: 100%;
+    padding: 0 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    transition: background var(--transition-fast), color var(--transition-fast);
+  }
+
+  .mode-btn:hover:not(:disabled):not(.active) {
+    color: var(--text-primary);
+  }
+
+  .mode-btn.active {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+
+  .mode-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
   .ghost-btn {
     height: 34px;
     padding: 0 12px;
@@ -178,15 +241,28 @@
     cursor: default;
   }
 
-  .active-banner {
-    padding: 10px 18px;
+  .active-list {
+    display: flex;
+    flex-direction: column;
+    max-height: 140px;
+    overflow-y: auto;
     border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+  }
+
+  .active-banner {
+    padding: 9px 18px;
+    border-bottom: 1px solid rgba(34, 197, 94, 0.14);
     background: var(--status-success-soft);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
     flex-shrink: 0;
+  }
+
+  .active-banner:last-child {
+    border-bottom: none;
   }
 
   .active-left {

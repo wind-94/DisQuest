@@ -2,6 +2,8 @@ export type DiscordConnectionStatus = 'connected' | 'disconnected' | 'checking';
 
 export type DurationPresetKey = '16m30s' | '30m' | 'infinite' | 'custom';
 
+export type QueueRunMode = 'sequential' | 'parallel';
+
 export interface QueueItem {
   id: string;
   gameId: string;

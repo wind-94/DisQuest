@@ -1,0 +1,234 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::RwLock;
+
+use serde::Deserialize;
+
+use crate::models::game::{CatalogStatus, DetectableGame, GameExecutable};
+
+const DISCORD_DETECTABLE_URL: &str = "https://discord.com/api/v10/applications/detectable";
+const DISCORD_NON_GAMES_URL: &str =
+    "https://discord.com/api/v10/applications/non-games/detectable";
+
+#[derive(Debug, Deserialize)]
+struct RawDetectableApp {
+    id: String,
+    name: String,
+    #[serde(default, alias = "icon_hash")]
+    icon: Option<String>,
+    #[serde(default)]
+    aliases: Vec<String>,
+    #[serde(default)]
+    executables: Vec<RawExecutable>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawExecutable {
+    os: String,
+    name: String,
+    #[serde(default)]
+    is_launcher: bool,
+}
+
+struct IndexedGame {
+    game: DetectableGame,
+    name_lower: String,
+    search_blob: String,
+}
+
+pub struct CatalogService {
+    cache_file: PathBuf,
+    entries: RwLock<Vec<IndexedGame>>,
+    http: reqwest::Client,
+}
+
+impl CatalogService {
+    pub fn new(cache_file: PathBuf) -> Self {
+        let initial = load_cache_from_disk(&cache_file);
+        let http = reqwest::Client::builder()
+            .user_agent("DisQuest/0.1")
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+
+        Self {
+            cache_file,
+            entries: RwLock::new(build_index(initial)),
+            http,
+        }
+    }
+
+    pub fn status(&self) -> CatalogStatus {
+        let count = self.entries.read().map(|guard| guard.len()).unwrap_or(0);
+        CatalogStatus {
+            total_games: count,
+            cache_path: self.cache_file.to_string_lossy().into_owned(),
+            has_cache: self.cache_file.exists(),
+        }
+    }
+
+    pub fn search(&self, query: &str, limit: usize) -> Vec<DetectableGame> {
+        let trimmed = query.trim().to_ascii_lowercase();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+
+        let max_results = limit.clamp(1, 50);
+        let Ok(guard) = self.entries.read() else {
+            return Vec::new();
+        };
+
+        let mut exact_or_prefix = Vec::new();
+        let mut contains = Vec::new();
+
+        for item in guard.iter() {
+            if item.name_lower == trimmed || item.name_lower.starts_with(&trimmed) {
+                exact_or_prefix.push(item.game.clone());
+                if exact_or_prefix.len() >= max_results {
+                    break;
+                }
+            } else if contains.len() < max_results && item.search_blob.contains(&trimmed) {
+                contains.push(item.game.clone());
+            }
+        }
+
+        exact_or_prefix.extend(contains);
+        exact_or_prefix.truncate(max_results);
+        exact_or_prefix
+    }
+
+    pub async fn refresh_from_discord(&self) -> Result<CatalogStatus, String> {
+        let mut combined = self.fetch_raw_list(DISCORD_DETECTABLE_URL).await?;
+        if let Ok(non_games) = self.fetch_raw_list(DISCORD_NON_GAMES_URL).await {
+            combined.extend(non_games);
+        }
+
+        let slim_games = filter_windows_games(combined);
+        save_cache_to_disk(&self.cache_file, &slim_games)?;
+
+        let indexed = build_index(slim_games);
+        if let Ok(mut guard) = self.entries.write() {
+            *guard = indexed;
+        }
+
+        Ok(self.status())
+    }
+
+    async fn fetch_raw_list(&self, url: &str) -> Result<Vec<RawDetectableApp>, String> {
+        let response = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|err| format!("Failed to reach Discord API: {err}"))?;
+
+        if !response.status().is_success() {
+            return Err(format!("Discord API returned HTTP {}", response.status()));
+        }
+
+        response
+            .json::<Vec<RawDetectableApp>>()
+            .await
+            .map_err(|err| format!("Failed to parse Discord catalog: {err}"))
+    }
+
+    pub fn clear_cache(&self) -> Result<CatalogStatus, String> {
+        if self.cache_file.exists() {
+            fs::remove_file(&self.cache_file)
+                .map_err(|err| format!("Failed to remove cache file: {err}"))?;
+        }
+        if let Ok(mut guard) = self.entries.write() {
+            guard.clear();
+        }
+        Ok(self.status())
+    }
+}
+
+fn filter_windows_games(raw_apps: Vec<RawDetectableApp>) -> Vec<DetectableGame> {
+    let mut seen_ids = HashSet::with_capacity(raw_apps.len());
+    let mut result = Vec::with_capacity(raw_apps.len() / 2);
+
+    for app in raw_apps {
+        if !seen_ids.insert(app.id.clone()) {
+            continue;
+        }
+
+        let mut win_exes: Vec<GameExecutable> = app
+            .executables
+            .into_iter()
+            .filter(|exe| exe.os == "win32" && !exe.name.trim().is_empty())
+            .map(|exe| GameExecutable {
+                os: exe.os,
+                name: exe.name.replace('\\', "/"),
+                is_launcher: exe.is_launcher,
+            })
+            .collect();
+
+        if win_exes.is_empty() {
+            continue;
+        }
+
+        // Prioritize non-launcher game executables first
+        win_exes.sort_by_key(|exe| exe.is_launcher);
+
+        result.push(DetectableGame {
+            id: app.id,
+            name: app.name,
+            icon_hash: app.icon,
+            aliases: app.aliases,
+            executables: win_exes,
+            verified: true,
+        });
+    }
+
+    result.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    result
+}
+
+fn build_index(games: Vec<DetectableGame>) -> Vec<IndexedGame> {
+    games
+        .into_iter()
+        .map(|game| {
+            let name_lower = game.name.to_ascii_lowercase();
+            let mut blob = name_lower.clone();
+            for alias in &game.aliases {
+                blob.push('\0');
+                blob.push_str(&alias.to_ascii_lowercase());
+            }
+            for exe in &game.executables {
+                blob.push('\0');
+                blob.push_str(&exe.name.to_ascii_lowercase());
+            }
+            IndexedGame {
+                game,
+                name_lower,
+                search_blob: blob,
+            }
+        })
+        .collect()
+}
+
+fn load_cache_from_disk(path: &PathBuf) -> Vec<DetectableGame> {
+    let Ok(bytes) = fs::read(path) else {
+        return Vec::new();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn save_cache_to_disk(path: &PathBuf, games: &[DetectableGame]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("Failed to create cache dir: {err}"))?;
+    }
+
+    let tmp_path = path.with_extension("json.tmp");
+    let json_bytes = serde_json::to_vec(games)
+        .map_err(|err| format!("Failed to serialize catalog cache: {err}"))?;
+
+    fs::write(&tmp_path, json_bytes)
+        .map_err(|err| format!("Failed to write cache file: {err}"))?;
+    fs::rename(&tmp_path, path)
+        .map_err(|err| format!("Failed to finalize cache file: {err}"))?;
+
+    Ok(())
+}

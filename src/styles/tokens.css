@@ -1,0 +1,42 @@
+:root {
+  /* Clean dark slate-navy palette */
+  --bg-titlebar: #0a0e16;
+  --bg-canvas: #0d121c;
+  --bg-surface: #121926;
+  --bg-elevated: #182132;
+  --bg-input: #1b2537;
+  --bg-button: #273349;
+  --bg-button-hover: #31405b;
+
+  /* Borders */
+  --border-subtle: #1b2434;
+  --border-default: #253146;
+  --border-focus: #5865f2;
+
+  /* Text */
+  --text-primary: #f1f5f9;
+  --text-secondary: #98a6be;
+  --text-muted: #66758f;
+
+  /* Accents */
+  --accent-primary: #6c79ff;
+  --accent-discord: #5865f2;
+  --accent-discord-hover: #6773f5;
+  --accent-soft: rgba(88, 101, 242, 0.14);
+
+  --status-success: #22c55e;
+  --status-success-soft: rgba(34, 197, 94, 0.14);
+  --status-danger: #ef4444;
+
+  /* Typography */
+  --font-sans: 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
+
+  /* Metrics */
+  --titlebar-height: 34px;
+  --topnav-height: 50px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --transition-fast: 130ms ease;
+}

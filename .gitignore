@@ -1,0 +1,10 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+runner-win/target/
+portable_data/
+data/
+*.local
+.DS_Store
+Thumbs.db

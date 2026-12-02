@@ -10,6 +10,7 @@ import type { DetectableGame, GameExecutable } from '../types/game';
 import { appState } from './appState.svelte';
 
 const SAVED_GAMES_KEY = 'disquest.savedGames.v1';
+const SELECTED_EXE_KEY = 'disquest.selectedExe.v1';
 
 function loadSavedGames(): DetectableGame[] {
   if (typeof window === 'undefined') return [];
@@ -20,6 +21,18 @@ function loadSavedGames(): DetectableGame[] {
     return Array.isArray(parsed) ? (parsed as DetectableGame[]) : [];
   } catch {
     return [];
+  }
+}
+
+function loadSelectedExes(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(SELECTED_EXE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
   }
 }
 
@@ -49,7 +62,7 @@ class CatalogState {
   /** User's personal Games list shown on Home — starts empty until searched & added. */
   myGames = $state<DetectableGame[]>(loadSavedGames());
   selectedGameId = $state<string | null>(null);
-  selectedExeByGame = $state<Record<string, string>>({});
+  selectedExeByGame = $state<Record<string, string>>(loadSelectedExes());
   isRefreshing = $state(false);
   catalogCount = $state<number>(isTauriRuntime() ? 0 : MOCK_DETECTABLE_GAMES.length);
   cachePath = $state<string>('');
@@ -162,6 +175,12 @@ class CatalogState {
     if (idx === -1) return;
 
     this.myGames = this.myGames.filter((game) => game.id !== id);
+    if (id in this.selectedExeByGame) {
+      const rest = { ...this.selectedExeByGame };
+      delete rest[id];
+      this.selectedExeByGame = rest;
+      this.persistSelectedExes();
+    }
     this.persistSavedGames();
 
     if (this.selectedGameId === id) {
@@ -172,7 +191,7 @@ class CatalogState {
 
   addCustomGame(name: string, exePath: string, appId?: string): void {
     const cleanName = name.trim();
-    const normalizedExe = exePath.trim().replace(/\\/g, '/');
+    const normalizedExe = exePath.trim().replace(/\\/g, '/').replace(/^\/+/, '');
     const exeWithExt = normalizedExe.toLowerCase().endsWith('.exe')
       ? normalizedExe
       : `${normalizedExe}.exe`;
@@ -214,6 +233,11 @@ class CatalogState {
       ...this.selectedExeByGame,
       [gameId]: exeName
     };
+    this.persistSelectedExes();
+  }
+
+  dismissError(): void {
+    this.catalogError = null;
   }
 
   async refreshCatalog(): Promise<void> {
@@ -265,6 +289,15 @@ class CatalogState {
     if (typeof window === 'undefined') return;
     try {
       window.localStorage.setItem(SAVED_GAMES_KEY, JSON.stringify(this.myGames));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  private persistSelectedExes(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(SELECTED_EXE_KEY, JSON.stringify(this.selectedExeByGame));
     } catch {
       // Ignore storage quota errors
     }

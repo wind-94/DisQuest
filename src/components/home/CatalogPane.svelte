@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../ui/Icon.svelte';
   import GameList from './GameList.svelte';
   import { catalogState } from '../../state/catalogState.svelte';
 </script>
@@ -13,6 +14,20 @@
       </span>
     </div>
   </div>
+
+  {#if catalogState.catalogError}
+    <div class="error-banner">
+      <span class="error-text">{catalogState.catalogError}</span>
+      <button
+        type="button"
+        class="error-close"
+        aria-label="Dismiss error"
+        onclick={() => catalogState.dismissError()}
+      >
+        <Icon name="close" size={12} />
+      </button>
+    </div>
+  {/if}
 
   <div class="pane-body">
     <GameList />
@@ -61,6 +76,41 @@
     color: var(--text-muted);
     font-size: 11.5px;
     font-weight: 500;
+  }
+
+  .error-banner {
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: rgba(239, 68, 68, 0.12);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .error-text {
+    font-size: 12px;
+    color: #fca5a5;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .error-close {
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fca5a5;
+    flex-shrink: 0;
+  }
+
+  .error-close:hover {
+    background: rgba(239, 68, 68, 0.2);
   }
 
   .pane-body {

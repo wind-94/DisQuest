@@ -73,10 +73,14 @@
       <span class="meta-key">Discord Client</span>
       <span class="meta-val" class:ok={sessionState.discordStatus === 'connected'}>
         {sessionState.discordStatus === 'connected'
-          ? 'Connected'
+          ? sessionState.discordProcessName
+            ? `Connected (${sessionState.discordProcessName})`
+            : 'Connected'
           : sessionState.discordStatus === 'checking'
             ? 'Checking'
-            : 'Not running'}
+            : sessionState.discordStatus === 'disabled'
+              ? 'Auto-check off'
+              : 'Not running'}
       </span>
     </div>
     <div class="meta-row">

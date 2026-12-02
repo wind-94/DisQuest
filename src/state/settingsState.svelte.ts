@@ -9,7 +9,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultPreset: '16m30s',
   defaultCustomMinutes: 20,
   autoCleanTempFiles: true,
-  autoCheckDiscord: true
+  autoCheckDiscord: true,
+  enableLocalRpc: false
 };
 
 function loadInitialSettings(): AppSettings {
@@ -22,7 +23,8 @@ function loadInitialSettings(): AppSettings {
       defaultPreset: parsed.defaultPreset ?? DEFAULT_SETTINGS.defaultPreset,
       defaultCustomMinutes: parsed.defaultCustomMinutes ?? DEFAULT_SETTINGS.defaultCustomMinutes,
       autoCleanTempFiles: parsed.autoCleanTempFiles ?? DEFAULT_SETTINGS.autoCleanTempFiles,
-      autoCheckDiscord: parsed.autoCheckDiscord ?? DEFAULT_SETTINGS.autoCheckDiscord
+      autoCheckDiscord: parsed.autoCheckDiscord ?? DEFAULT_SETTINGS.autoCheckDiscord,
+      enableLocalRpc: parsed.enableLocalRpc ?? DEFAULT_SETTINGS.enableLocalRpc
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -50,7 +52,7 @@ class SettingsState {
     this.persist();
   }
 
-  toggleSetting(key: 'autoCleanTempFiles' | 'autoCheckDiscord'): void {
+  toggleSetting(key: 'autoCleanTempFiles' | 'autoCheckDiscord' | 'enableLocalRpc'): void {
     this.values[key] = !this.values[key];
     this.syncToSession();
     this.persist();
@@ -75,7 +77,8 @@ class SettingsState {
     sessionState.setCustomMinutes(this.values.defaultCustomMinutes);
     sessionState.syncBehaviorFlags({
       autoCleanTempFiles: this.values.autoCleanTempFiles,
-      autoCheckDiscord: this.values.autoCheckDiscord
+      autoCheckDiscord: this.values.autoCheckDiscord,
+      enableLocalRpc: this.values.enableLocalRpc
     });
   }
 

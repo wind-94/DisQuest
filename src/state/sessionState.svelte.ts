@@ -1,6 +1,7 @@
 import {
   checkDiscordStatus,
   isTauriRuntime,
+  listActiveRunners,
   startGameRunner,
   stopAllRunners,
   stopGameRunner
@@ -13,6 +14,60 @@ import type {
   QueueItem,
   QueueRunMode
 } from '../types/session';
+
+const QUEUE_STORAGE_KEY = 'disquest.queue.v1';
+
+interface PersistedQueueState {
+  mode: QueueRunMode;
+  items: QueueItem[];
+}
+
+function isValidQueueItem(raw: unknown): raw is QueueItem {
+  if (!raw || typeof raw !== 'object') return false;
+  const item = raw as Record<string, unknown>;
+  const validDuration =
+    item.durationSeconds === null ||
+    (typeof item.durationSeconds === 'number' &&
+      Number.isFinite(item.durationSeconds) &&
+      item.durationSeconds > 0);
+  return (
+    typeof item.id === 'string' &&
+    item.id.length > 0 &&
+    typeof item.gameId === 'string' &&
+    item.gameId.length > 0 &&
+    typeof item.name === 'string' &&
+    item.name.length > 0 &&
+    typeof item.exeName === 'string' &&
+    item.exeName.length > 0 &&
+    typeof item.verified === 'boolean' &&
+    validDuration
+  );
+}
+
+function loadPersistedQueue(): PersistedQueueState {
+  if (typeof window === 'undefined') {
+    return { mode: 'sequential', items: [] };
+  }
+  try {
+    const raw = window.localStorage.getItem(QUEUE_STORAGE_KEY);
+    if (!raw) return { mode: 'sequential', items: [] };
+    const parsed = JSON.parse(raw) as Partial<PersistedQueueState>;
+    const mode: QueueRunMode = parsed.mode === 'parallel' ? 'parallel' : 'sequential';
+    const seenIds = new Set<string>();
+    const items: QueueItem[] = [];
+    if (Array.isArray(parsed.items)) {
+      for (const entry of parsed.items) {
+        if (isValidQueueItem(entry) && !seenIds.has(entry.gameId)) {
+          seenIds.add(entry.gameId);
+          items.push(entry);
+        }
+      }
+    }
+    return { mode, items };
+  } catch {
+    return { mode: 'sequential', items: [] };
+  }
+}
 
 export function formatClock(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -34,6 +89,7 @@ class SessionState {
   customMinutes = $state<number>(20);
   autoCleanTempFiles = $state(true);
   autoCheckDiscord = $state(true);
+  enableLocalRpc = $state(false);
 
   discordStatus = $state<DiscordConnectionStatus>(
     isTauriRuntime() ? 'checking' : 'connected'
@@ -42,19 +98,16 @@ class SessionState {
   runnerError = $state<string | null>(null);
 
   activeSessions = $state<ActiveSession[]>([]);
-  queue = $state<QueueItem[]>([]);
-  queueMode = $state<QueueRunMode>('sequential');
+  private initialQueue = loadPersistedQueue();
+  queue = $state<QueueItem[]>(this.initialQueue.items);
+  queueMode = $state<QueueRunMode>(this.initialQueue.mode);
   isQueueRunning = $state(false);
 
   private ticker: ReturnType<typeof setInterval> | null = null;
   private discordPoll: ReturnType<typeof setInterval> | null = null;
-
-  constructor() {
-    if (isTauriRuntime()) {
-      void this.refreshDiscordStatus();
-      this.startDiscordPolling();
-    }
-  }
+  private spawningIds = new Set<string>();
+  private isSyncingRunners = false;
+  private lastRunnerSyncMs = 0;
 
   activeCount = $derived(this.activeSessions.length);
   isRunning = $derived(this.activeSessions.length > 0);
@@ -98,22 +151,29 @@ class SessionState {
 
   setQueueMode(mode: QueueRunMode): void {
     this.queueMode = mode;
+    this.persistQueue();
   }
 
   syncBehaviorFlags(flags: {
     autoCleanTempFiles: boolean;
     autoCheckDiscord: boolean;
+    enableLocalRpc: boolean;
   }): void {
     this.autoCleanTempFiles = flags.autoCleanTempFiles;
     this.autoCheckDiscord = flags.autoCheckDiscord;
+    this.enableLocalRpc = flags.enableLocalRpc;
 
     if (isTauriRuntime()) {
       if (this.autoCheckDiscord) {
+        if (this.discordStatus === 'disabled') {
+          this.discordStatus = 'checking';
+        }
         void this.refreshDiscordStatus();
         this.startDiscordPolling();
       } else {
         this.stopDiscordPolling();
-        this.discordStatus = 'checking';
+        this.discordStatus = 'disabled';
+        this.discordProcessName = null;
       }
     }
   }
@@ -135,8 +195,8 @@ class SessionState {
     exeName: string,
     durationOverride?: number | null,
     fromQueue = false
-  ): Promise<void> {
-    if (this.isGameRunning(game.id)) return;
+  ): Promise<boolean> {
+    if (this.isGameRunning(game.id)) return false;
     this.runnerError = null;
 
     const targetDuration =
@@ -158,16 +218,27 @@ class SessionState {
     this.ensureTicker();
 
     if (isTauriRuntime()) {
+      this.spawningIds.add(game.id);
       try {
-        await startGameRunner(game.id, exeName);
+        await startGameRunner(game.id, exeName, this.enableLocalRpc);
+        // Handle fast Start -> Stop clicks while spawn was still in flight
+        if (!this.isGameRunning(game.id)) {
+          await stopGameRunner(game.id, this.autoCleanTempFiles).catch(() => {});
+          return false;
+        }
       } catch (err) {
         this.activeSessions = this.activeSessions.filter((s) => s.gameId !== game.id);
         if (this.activeSessions.length === 0) {
           this.clearTicker();
         }
         this.runnerError = err instanceof Error ? err.message : String(err);
+        return false;
+      } finally {
+        this.spawningIds.delete(game.id);
       }
     }
+
+    return true;
   }
 
   async stopGame(gameId: string): Promise<void> {
@@ -217,10 +288,12 @@ class SessionState {
       this.clearTicker();
     }
 
-    if (isTauriRuntime()) {
-      for (const session of queueSessions) {
-        await stopGameRunner(session.gameId, this.autoCleanTempFiles).catch(() => {});
-      }
+    if (isTauriRuntime() && queueSessions.length > 0) {
+      await Promise.all(
+        queueSessions.map((session) =>
+          stopGameRunner(session.gameId, this.autoCleanTempFiles).catch(() => {})
+        )
+      );
     }
   }
 
@@ -238,10 +311,12 @@ class SessionState {
         durationSeconds: this.selectedDurationSeconds
       }
     ];
+    this.persistQueue();
   }
 
   removeFromQueue(itemId: string): void {
     this.queue = this.queue.filter((item) => item.id !== itemId);
+    this.persistQueue();
   }
 
   moveQueueItem(index: number, direction: -1 | 1): void {
@@ -252,10 +327,12 @@ class SessionState {
     const [moved] = updated.splice(index, 1);
     updated.splice(target, 0, moved);
     this.queue = updated;
+    this.persistQueue();
   }
 
   async clearQueue(): Promise<void> {
     this.queue = [];
+    this.persistQueue();
     await this.stopQueue();
   }
 
@@ -265,17 +342,27 @@ class SessionState {
 
     if (this.queueMode === 'parallel') {
       const items = [...this.queue];
+      const toLaunch = items.filter((item) => !this.isGameRunning(item.gameId));
       this.queue = [];
-      for (const item of items) {
-        void this.launchQueueItem(item);
+      this.persistQueue();
+
+      if (toLaunch.length === 0) {
+        this.isQueueRunning = this.activeSessions.some((s) => s.fromQueue);
+        return;
       }
+
+      void Promise.all(toLaunch.map((item) => this.launchQueueItem(item))).then(() => {
+        if (!this.activeSessions.some((s) => s.fromQueue)) {
+          this.isQueueRunning = false;
+        }
+      });
       return;
     }
 
     void this.advanceQueue();
   }
 
-  private async launchQueueItem(item: QueueItem): Promise<void> {
+  private async launchQueueItem(item: QueueItem): Promise<boolean> {
     const gameStub: DetectableGame = {
       id: item.gameId,
       name: item.name,
@@ -283,26 +370,40 @@ class SessionState {
       executables: [{ os: 'win32', name: item.exeName, isLauncher: false }]
     };
 
-    await this.startGame(gameStub, item.exeName, item.durationSeconds, true);
+    return this.startGame(gameStub, item.exeName, item.durationSeconds, true);
   }
 
   private async advanceQueue(): Promise<void> {
-    const [next, ...rest] = this.queue;
-    if (!next) {
-      this.isQueueRunning = false;
-      if (this.activeSessions.length === 0) {
-        this.clearTicker();
+    while (this.isQueueRunning && this.queue.length > 0) {
+      const [next, ...rest] = this.queue;
+      if (!next) break;
+
+      this.queue = rest;
+      this.persistQueue();
+
+      // Already running (e.g. started manually from Home): keep it running and launch the rest
+      if (this.isGameRunning(next.gameId)) {
+        continue;
       }
-      return;
+
+      const started = await this.launchQueueItem(next);
+      if (started) {
+        return;
+      }
     }
 
-    this.queue = rest;
-    await this.launchQueueItem(next);
+    if (!this.activeSessions.some((s) => s.fromQueue)) {
+      this.isQueueRunning = false;
+    }
+    if (this.activeSessions.length === 0) {
+      this.clearTicker();
+    }
   }
 
   private ensureTicker(): void {
     if (this.ticker !== null) return;
 
+    this.lastRunnerSyncMs = Date.now();
     this.ticker = setInterval(() => {
       if (this.activeSessions.length === 0) {
         this.clearTicker();
@@ -343,8 +444,55 @@ class SessionState {
 
       if (this.activeSessions.length === 0) {
         this.clearTicker();
+      } else if (isTauriRuntime() && now - this.lastRunnerSyncMs >= 3000) {
+        void this.syncActiveRunners(now);
       }
     }, 250);
+  }
+
+  private async syncActiveRunners(now: number): Promise<void> {
+    if (this.isSyncingRunners || this.activeSessions.length === 0) return;
+    this.isSyncingRunners = true;
+    this.lastRunnerSyncMs = now;
+
+    try {
+      const active = await listActiveRunners();
+      const aliveIds = new Set(active.map((proc) => proc.gameId));
+      const checkTime = Date.now();
+
+      const deadSessions = this.activeSessions.filter(
+        (session) =>
+          checkTime - session.startedAtMs > 2500 &&
+          !this.spawningIds.has(session.gameId) &&
+          !aliveIds.has(session.gameId)
+      );
+
+      if (deadSessions.length === 0) return;
+
+      const deadIds = new Set(deadSessions.map((s) => s.gameId));
+      this.activeSessions = this.activeSessions.filter((s) => !deadIds.has(s.gameId));
+      this.runnerError = `${deadSessions[0].name} stopped unexpectedly.`;
+
+      for (const dead of deadSessions) {
+        void stopGameRunner(dead.gameId, this.autoCleanTempFiles).catch(() => {});
+      }
+
+      if (deadSessions.some((s) => s.fromQueue)) {
+        if (this.queueMode === 'sequential' && this.isQueueRunning && this.queue.length > 0) {
+          void this.advanceQueue();
+        } else if (!this.activeSessions.some((s) => s.fromQueue)) {
+          this.isQueueRunning = false;
+        }
+      }
+
+      if (this.activeSessions.length === 0) {
+        this.clearTicker();
+      }
+    } catch {
+      // Ignore transient IPC read errors during poll
+    } finally {
+      this.isSyncingRunners = false;
+    }
   }
 
   private clearTicker(): void {
@@ -367,6 +515,19 @@ class SessionState {
     if (this.discordPoll !== null) {
       clearInterval(this.discordPoll);
       this.discordPoll = null;
+    }
+  }
+
+  private persistQueue(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const payload: PersistedQueueState = {
+        mode: this.queueMode,
+        items: this.queue
+      };
+      window.localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
     }
   }
 }

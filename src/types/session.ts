@@ -1,4 +1,4 @@
-export type DiscordConnectionStatus = 'connected' | 'disconnected' | 'checking';
+export type DiscordConnectionStatus = 'connected' | 'disconnected' | 'checking' | 'disabled';
 
 export type DurationPresetKey = '16m30s' | '30m' | 'infinite' | 'custom';
 

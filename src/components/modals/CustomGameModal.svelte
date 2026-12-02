@@ -35,14 +35,32 @@
     }
   }
 
+  function validateRelativeExePath(raw: string): string | null {
+    const normalized = raw.trim().replace(/\\/g, '/');
+    if (!normalized) {
+      return 'Enter an executable name or relative path.';
+    }
+    if (/^[a-zA-Z]:/.test(normalized) || normalized.startsWith('/')) {
+      return 'Enter a relative path or filename (e.g. game.exe or bin/game.exe), not a full drive path.';
+    }
+    const cleaned = normalized.replace(/^(\.\/)+/, '');
+    const segments = cleaned.split('/').filter((seg) => seg.length > 0 && seg !== '.');
+    if (segments.length === 0 || segments.some((seg) => seg === '..')) {
+      return "Executable path must be a valid relative path without '..'.";
+    }
+    return null;
+  }
+
   function handleSubmit(event: SubmitEvent): void {
     event.preventDefault();
     if (!name.trim()) {
       errorMsg = 'Enter a game name.';
       return;
     }
-    if (!exePath.trim()) {
-      errorMsg = 'Enter an executable name or relative path.';
+
+    const exeError = validateRelativeExePath(exePath);
+    if (exeError) {
+      errorMsg = exeError;
       return;
     }
 

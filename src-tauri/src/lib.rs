@@ -19,7 +19,7 @@ use services::runner::RunnerService;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let paths = PortablePaths::resolve();
-    let catalog_service = Arc::new(CatalogService::new(paths.catalog_cache_file()));
+    let catalog_service = CatalogService::new(paths.catalog_cache_file());
     let runner_service = Arc::new(RunnerService::new(
         paths.games_dir.clone(),
         paths.base_runner_file(),

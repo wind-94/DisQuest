@@ -5,4 +5,5 @@ export interface AppSettings {
   defaultCustomMinutes: number;
   autoCleanTempFiles: boolean;
   autoCheckDiscord: boolean;
+  enableLocalRpc: boolean;
 }

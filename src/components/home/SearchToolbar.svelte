@@ -13,16 +13,32 @@
   let highlightedIndex = $state(0);
 
   let hasQuery = $derived(appState.searchQuery.trim().length > 0);
+  let searchDebounce: ReturnType<typeof setTimeout> | null = null;
 
   $effect(() => {
     const q = appState.searchQuery;
     highlightedIndex = 0;
+
+    if (searchDebounce !== null) {
+      clearTimeout(searchDebounce);
+      searchDebounce = null;
+    }
+
     if (q.trim().length > 0) {
       dropdownOpen = true;
-      void catalogState.runSearch(q);
+      searchDebounce = setTimeout(() => {
+        void catalogState.runSearch(q);
+      }, 40);
     } else {
       catalogState.searchResults = [];
     }
+
+    return () => {
+      if (searchDebounce !== null) {
+        clearTimeout(searchDebounce);
+        searchDebounce = null;
+      }
+    };
   });
 
   function addGameToList(game: DetectableGame): void {
@@ -32,7 +48,7 @@
   }
 
   function addGameToQueue(game: DetectableGame): void {
-    const exeName = catalogState.getPrimaryExe(game);
+    const exeName = catalogState.getSelectedExe(game);
     sessionState.enqueueGame(game, exeName);
   }
 

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 /// so DisQuest remains 100% portable and writes nothing to %APPDATA% or %LOCALAPPDATA%.
 #[derive(Debug, Clone)]
 pub struct PortablePaths {
+    pub data_dir: PathBuf,
     pub webview_dir: PathBuf,
-    pub cache_dir: PathBuf,
     pub games_dir: PathBuf,
 }
 
@@ -20,27 +20,52 @@ impl PortablePaths {
         };
 
         let webview_dir = data_dir.join("webview");
-        let cache_dir = data_dir.join("cache");
         let games_dir = data_dir.join("games");
 
+        let _ = fs::create_dir_all(&data_dir);
         let _ = fs::create_dir_all(&webview_dir);
-        let _ = fs::create_dir_all(&cache_dir);
         let _ = fs::create_dir_all(&games_dir);
 
+        migrate_legacy_cache_layout(&data_dir);
+
         Self {
+            data_dir,
             webview_dir,
-            cache_dir,
             games_dir,
         }
     }
 
     pub fn catalog_cache_file(&self) -> PathBuf {
-        self.cache_dir.join("detectable.json")
+        self.data_dir.join("catalog.json")
     }
 
     pub fn base_runner_file(&self) -> PathBuf {
-        self.cache_dir.join("runner-win.exe")
+        self.data_dir.join("runner.exe")
     }
+}
+
+fn migrate_legacy_cache_layout(data_dir: &Path) {
+    let legacy_dir = data_dir.join("cache");
+    if !legacy_dir.exists() {
+        return;
+    }
+
+    let legacy_catalog = legacy_dir.join("detectable.json");
+    let new_catalog = data_dir.join("catalog.json");
+    if legacy_catalog.exists() {
+        if !new_catalog.exists() {
+            let _ = fs::rename(&legacy_catalog, &new_catalog);
+        } else {
+            let _ = fs::remove_file(&legacy_catalog);
+        }
+    }
+
+    let legacy_runner = legacy_dir.join("runner-win.exe");
+    if legacy_runner.exists() {
+        let _ = fs::remove_file(&legacy_runner);
+    }
+
+    let _ = fs::remove_dir(&legacy_dir);
 }
 
 fn resolve_portable_root() -> PathBuf {

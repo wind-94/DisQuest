@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::models::session::RunningProcessInfo;
@@ -14,6 +15,23 @@ struct ActiveChild {
     exe_path: PathBuf,
     game_dir: PathBuf,
     rpc: Arc<Mutex<Option<DiscordRpcConnection>>>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl ActiveChild {
+    fn shutdown(&mut self, clean_files: bool) {
+        self.cancelled.store(true, Ordering::Release);
+        if let Ok(mut slot) = self.rpc.lock() {
+            if let Some(conn) = slot.take() {
+                conn.close();
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if clean_files {
+            let _ = fs::remove_dir_all(&self.game_dir);
+        }
+    }
 }
 
 pub struct RunnerService {
@@ -26,7 +44,7 @@ pub struct RunnerService {
 
 impl RunnerService {
     pub fn new(games_dir: PathBuf, base_runner: PathBuf) -> Self {
-        let _ = write_base_runner(&base_runner);
+        let _ = ensure_base_runner_exact(&base_runner);
         // Clean any leftover temp game folders from a previous crash/force-close
         if games_dir.exists() {
             let _ = fs::remove_dir_all(&games_dir);
@@ -41,8 +59,12 @@ impl RunnerService {
         }
     }
 
-    pub fn start_game(&self, game_id: &str, rel_exe: &str) -> Result<RunningProcessInfo, String> {
-        // Fast check without holding the lock during disk/spawn work if possible
+    pub fn start_game(
+        &self,
+        game_id: &str,
+        rel_exe: &str,
+        enable_rpc: bool,
+    ) -> Result<RunningProcessInfo, String> {
         {
             let mut guard = self
                 .active
@@ -87,32 +109,53 @@ impl RunnerService {
         }
 
         let rpc_slot = Arc::new(Mutex::new(None));
-        let rpc_slot_bg = Arc::clone(&rpc_slot);
-        let client_id = game_id.to_string();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let mut active_entry = ActiveChild {
+            child,
+            exe_path: target_exe.clone(),
+            game_dir,
+            rpc: Arc::clone(&rpc_slot),
+            cancelled: Arc::clone(&cancelled),
+        };
 
-        // Connect Discord local RPC off the hot path so Start Quest returns immediately
-        std::thread::spawn(move || {
-            if let Some(conn) = DiscordRpcConnection::connect(&client_id, pid) {
-                if let Ok(mut slot) = rpc_slot_bg.lock() {
-                    *slot = Some(conn);
-                }
+        // Re-check under lock in case two concurrent calls raced for the same game_id
+        {
+            let mut guard = self
+                .active
+                .lock()
+                .map_err(|_| "Runner state lock poisoned".to_string())?;
+
+            if let Some(existing) = guard.get(game_id) {
+                active_entry.shutdown(false);
+                return Ok(RunningProcessInfo {
+                    game_id: game_id.to_string(),
+                    pid: existing.child.id(),
+                    exe_path: existing.exe_path.to_string_lossy().into_owned(),
+                });
             }
-        });
 
-        let mut guard = self
-            .active
-            .lock()
-            .map_err(|_| "Runner state lock poisoned".to_string())?;
+            guard.insert(game_id.to_string(), active_entry);
+        }
 
-        guard.insert(
-            game_id.to_string(),
-            ActiveChild {
-                child,
-                exe_path: target_exe.clone(),
-                game_dir,
-                rpc: rpc_slot,
-            },
-        );
+        if enable_rpc {
+            let client_id = game_id.to_string();
+            std::thread::spawn(move || {
+                if cancelled.load(Ordering::Acquire) {
+                    return;
+                }
+                if let Some(conn) = DiscordRpcConnection::connect(&client_id, pid) {
+                    if let Ok(mut slot) = rpc_slot.lock() {
+                        if cancelled.load(Ordering::Acquire) {
+                            conn.close();
+                        } else {
+                            *slot = Some(conn);
+                        }
+                    } else {
+                        conn.close();
+                    }
+                }
+            });
+        }
 
         Ok(RunningProcessInfo {
             game_id: game_id.to_string(),
@@ -131,16 +174,7 @@ impl RunnerService {
         };
 
         if let Some(mut entry) = removed {
-            if let Ok(mut slot) = entry.rpc.lock() {
-                if let Some(conn) = slot.take() {
-                    conn.close();
-                }
-            }
-            let _ = entry.child.kill();
-            let _ = entry.child.wait();
-            if clean_files {
-                let _ = fs::remove_dir_all(&entry.game_dir);
-            }
+            entry.shutdown(clean_files);
         }
 
         Ok(())
@@ -156,16 +190,7 @@ impl RunnerService {
         };
 
         for mut entry in entries {
-            if let Ok(mut slot) = entry.rpc.lock() {
-                if let Some(conn) = slot.take() {
-                    conn.close();
-                }
-            }
-            let _ = entry.child.kill();
-            let _ = entry.child.wait();
-            if clean_files {
-                let _ = fs::remove_dir_all(&entry.game_dir);
-            }
+            entry.shutdown(clean_files);
         }
 
         if clean_files && self.games_dir.exists() {
@@ -194,27 +219,18 @@ impl RunnerService {
     }
 }
 
-fn write_base_runner(base_runner: &Path) -> Result<(), String> {
+fn ensure_base_runner_exact(base_runner: &Path) -> Result<(), String> {
+    if matches!(fs::read(base_runner), Ok(bytes) if bytes == DUMMY_RUNNER_BYTES) {
+        return Ok(());
+    }
+
     if let Some(parent) = base_runner.parent() {
         fs::create_dir_all(parent)
-            .map_err(|err| format!("Failed to create cache dir: {err}"))?;
+            .map_err(|err| format!("Failed to create data dir: {err}"))?;
     }
 
     fs::write(base_runner, DUMMY_RUNNER_BYTES)
         .map_err(|err| format!("Failed to write base runner: {err}"))
-}
-
-fn ensure_base_runner(base_runner: &Path) -> Result<(), String> {
-    let needs_write = match fs::metadata(base_runner) {
-        Ok(meta) => meta.len() != DUMMY_RUNNER_BYTES.len() as u64,
-        Err(_) => true,
-    };
-
-    if needs_write {
-        write_base_runner(base_runner)?;
-    }
-
-    Ok(())
 }
 
 fn materialize_runner(base_runner: &Path, target_exe: &Path) -> Result<(), String> {
@@ -226,7 +242,7 @@ fn materialize_runner(base_runner: &Path, target_exe: &Path) -> Result<(), Strin
         return Ok(());
     }
 
-    ensure_base_runner(base_runner)?;
+    ensure_base_runner_exact(base_runner)?;
 
     if target_exe.exists() {
         let _ = fs::remove_file(target_exe);

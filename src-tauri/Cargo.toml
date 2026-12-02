@@ -3,6 +3,10 @@ name = "disquest"
 version = "0.1.0"
 edition = "2021"
 
+[[bin]]
+name = "DisQuest"
+path = "src/main.rs"
+
 [lib]
 name = "disquest_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]

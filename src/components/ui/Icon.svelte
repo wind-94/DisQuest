@@ -3,8 +3,6 @@
     | 'logo'
     | 'verified'
     | 'minimize'
-    | 'maximize'
-    | 'restore'
     | 'close'
     | 'search'
     | 'refresh'
@@ -52,11 +50,6 @@
     />
   {:else if name === 'minimize'}
     <path d="M3.5 8.5h9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-  {:else if name === 'maximize'}
-    <rect x="3.5" y="3.5" width="9" height="9" rx="1" stroke="currentColor" stroke-width="1.3" />
-  {:else if name === 'restore'}
-    <rect x="3.2" y="5" width="7.5" height="7.5" rx="1" stroke="currentColor" stroke-width="1.3" />
-    <path d="M5.5 3.3h6.2a1 1 0 0 1 1 1v6.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
   {:else if name === 'close'}
     <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
   {:else if name === 'search'}

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::RwLock;
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -42,25 +42,56 @@ struct IndexedGame {
 pub struct CatalogService {
     cache_file: PathBuf,
     entries: RwLock<Vec<IndexedGame>>,
+    initial_ready: (Mutex<bool>, Condvar),
     http: reqwest::Client,
 }
 
 impl CatalogService {
-    pub fn new(cache_file: PathBuf) -> Self {
-        let initial = load_cache_from_disk(&cache_file);
+    pub fn new(cache_file: PathBuf) -> Arc<Self> {
         let http = reqwest::Client::builder()
             .user_agent("DisQuest/0.1")
+            .timeout(Duration::from_secs(20))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
-        Self {
+        let service = Arc::new(Self {
             cache_file,
-            entries: RwLock::new(build_index(initial)),
+            entries: RwLock::new(Vec::new()),
+            initial_ready: (Mutex::new(false), Condvar::new()),
             http,
+        });
+
+        let bg = Arc::clone(&service);
+        std::thread::spawn(move || {
+            let initial = load_cache_from_disk(&bg.cache_file);
+            let indexed = build_index(initial);
+            if let Ok(mut guard) = bg.entries.write() {
+                *guard = indexed;
+            }
+            let (lock, cvar) = &bg.initial_ready;
+            if let Ok(mut ready) = lock.lock() {
+                *ready = true;
+                cvar.notify_all();
+            }
+        });
+
+        service
+    }
+
+    fn wait_until_loaded(&self) {
+        let (lock, cvar) = &self.initial_ready;
+        if let Ok(mut ready) = lock.lock() {
+            while !*ready {
+                ready = match cvar.wait(ready) {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+            }
         }
     }
 
     pub fn status(&self) -> CatalogStatus {
+        self.wait_until_loaded();
         let count = self.entries.read().map(|guard| guard.len()).unwrap_or(0);
         let has_cache = self.cache_file.exists();
         let last_updated_ms = cache_modified_ms(&self.cache_file);
@@ -78,6 +109,7 @@ impl CatalogService {
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Vec<DetectableGame> {
+        self.wait_until_loaded();
         let trimmed = query.trim().to_ascii_lowercase();
         if trimmed.is_empty() {
             return Vec::new();
@@ -88,23 +120,31 @@ impl CatalogService {
             return Vec::new();
         };
 
-        let mut exact_or_prefix = Vec::new();
+        let mut exact = Vec::new();
+        let mut prefix = Vec::new();
         let mut contains = Vec::new();
 
         for item in guard.iter() {
-            if item.name_lower == trimmed || item.name_lower.starts_with(&trimmed) {
-                exact_or_prefix.push(item.game.clone());
-                if exact_or_prefix.len() >= max_results {
+            if item.name_lower == trimmed {
+                exact.push(item.game.clone());
+                if exact.len() >= max_results {
                     break;
                 }
-            } else if contains.len() < max_results && item.search_blob.contains(&trimmed) {
+            } else if item.name_lower.starts_with(&trimmed) {
+                if exact.len() + prefix.len() < max_results {
+                    prefix.push(item.game.clone());
+                }
+            } else if exact.len() + prefix.len() + contains.len() < max_results
+                && item.search_blob.contains(&trimmed)
+            {
                 contains.push(item.game.clone());
             }
         }
 
-        exact_or_prefix.extend(contains);
-        exact_or_prefix.truncate(max_results);
-        exact_or_prefix
+        exact.extend(prefix);
+        exact.extend(contains);
+        exact.truncate(max_results);
+        exact
     }
 
     pub async fn refresh_from_discord(&self) -> Result<CatalogStatus, String> {
@@ -143,6 +183,7 @@ impl CatalogService {
     }
 
     pub fn clear_cache(&self) -> Result<CatalogStatus, String> {
+        self.wait_until_loaded();
         if self.cache_file.exists() {
             fs::remove_file(&self.cache_file)
                 .map_err(|err| format!("Failed to remove cache file: {err}"))?;

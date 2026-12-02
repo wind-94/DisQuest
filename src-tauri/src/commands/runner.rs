@@ -11,9 +11,11 @@ pub async fn start_game_runner(
     state: State<'_, RunnerState>,
     game_id: String,
     exe_name: String,
+    enable_rpc: Option<bool>,
 ) -> Result<RunningProcessInfo, String> {
     let service = Arc::clone(&state.0);
-    tokio::task::spawn_blocking(move || service.start_game(&game_id, &exe_name))
+    let rpc_enabled = enable_rpc.unwrap_or(false);
+    tokio::task::spawn_blocking(move || service.start_game(&game_id, &exe_name, rpc_enabled))
         .await
         .map_err(|err| format!("Runner task failed: {err}"))?
 }

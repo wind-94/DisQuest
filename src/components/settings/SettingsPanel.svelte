@@ -64,6 +64,12 @@
         checked={settingsState.values.autoCheckDiscord}
         onToggle={() => settingsState.toggleSetting('autoCheckDiscord')}
       />
+      <SettingToggleRow
+        title="Local Discord RPC (IPC)"
+        description="Send SET_ACTIVITY over discord-ipc-0 alongside the dummy process. Leave off for pure OS process detection."
+        checked={settingsState.values.enableLocalRpc}
+        onToggle={() => settingsState.toggleSetting('enableLocalRpc')}
+      />
     </div>
   </section>
 

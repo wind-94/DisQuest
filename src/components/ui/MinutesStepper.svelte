@@ -50,6 +50,12 @@
     draft = String(next);
     onChange(next);
   }
+
+  function handleKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter') {
+      (event.currentTarget as HTMLInputElement).blur();
+    }
+  }
 </script>
 
 <div class="stepper-wrap" class:compact>
@@ -72,6 +78,7 @@
       value={draft}
       oninput={handleInput}
       onblur={handleBlur}
+      onkeydown={handleKeydown}
     />
 
     <button

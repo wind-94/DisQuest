@@ -46,9 +46,10 @@ export async function checkDiscordStatus(): Promise<DiscordStatus> {
 
 export async function startGameRunner(
   gameId: string,
-  exeName: string
+  exeName: string,
+  enableRpc = false
 ): Promise<RunningProcessInfo> {
-  return invoke<RunningProcessInfo>('start_game_runner', { gameId, exeName });
+  return invoke<RunningProcessInfo>('start_game_runner', { gameId, exeName, enableRpc });
 }
 
 export async function stopGameRunner(gameId: string, cleanFiles: boolean): Promise<void> {

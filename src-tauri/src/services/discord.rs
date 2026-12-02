@@ -1,5 +1,6 @@
 use crate::models::session::DiscordStatus;
 
+#[cfg(target_os = "windows")]
 const DISCORD_PROCESS_NAMES: &[&str] = &[
     "discord.exe",
     "discordptb.exe",
@@ -69,11 +70,14 @@ fn find_discord_process_windows() -> Option<String> {
             .iter()
             .position(|&c| c == 0)
             .unwrap_or(entry.szExeFile.len());
-        let exe_name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-        let lower = exe_name.to_ascii_lowercase();
+        let slice = &entry.szExeFile[..len];
 
-        if DISCORD_PROCESS_NAMES.contains(&lower.as_str()) {
-            return Some(exe_name);
+        // Zero-allocation ASCII case-insensitive check before allocating String
+        if DISCORD_PROCESS_NAMES
+            .iter()
+            .any(|target| matches_ascii_ignore_case_utf16(slice, target))
+        {
+            return Some(String::from_utf16_lossy(slice));
         }
 
         if unsafe { Process32NextW(snapshot, &mut entry) }.is_err() {
@@ -82,4 +86,15 @@ fn find_discord_process_windows() -> Option<String> {
     }
 
     None
+}
+
+#[cfg(target_os = "windows")]
+fn matches_ascii_ignore_case_utf16(utf16: &[u16], ascii_lower: &str) -> bool {
+    let bytes = ascii_lower.as_bytes();
+    if utf16.len() != bytes.len() {
+        return false;
+    }
+    utf16.iter().zip(bytes.iter()).all(|(&w, &b)| {
+        w <= 0x7f && (w as u8).to_ascii_lowercase() == b
+    })
 }

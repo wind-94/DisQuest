@@ -13,6 +13,7 @@ type Lparam = isize;
 type Lresult = isize;
 
 const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
+const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 const SW_SHOWNOACTIVATE: i32 = 4;
 const WM_DESTROY: u32 = 0x0002;
@@ -117,7 +118,7 @@ fn main() {
         }
 
         let hwnd = CreateWindowExW(
-            WS_EX_NOACTIVATE,
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             class_name.as_ptr(),
             window_title.as_ptr(),
             WS_OVERLAPPEDWINDOW,

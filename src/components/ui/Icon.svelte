@@ -28,14 +28,21 @@
 <svg
   width={size}
   height={size}
-  viewBox="0 0 16 16"
+  viewBox={name === 'logo' ? '44 42 424 428' : '0 0 16 16'}
   fill="none"
   xmlns="http://www.w3.org/2000/svg"
   aria-hidden="true"
 >
   {#if name === 'logo'}
-    <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="3.2" stroke="#6c79ff" stroke-width="1.6" />
-    <path d="M5.5 8h5M8 5.5v5" stroke="#38bdf8" stroke-width="1.6" stroke-linecap="round" />
+    <rect x="72" y="96" width="90" height="320" fill="#3B46C4" />
+    <path
+      d="M 72 396 L 72 410 C 72 446 108 468 140 451 L 424 301 C 455 284 455 228 424 211 L 398 197 L 94 358 C 80 366 72 380 72 396 Z"
+      fill="#5865F2"
+    />
+    <path
+      d="M 72 116 L 72 102 C 72 66 108 44 140 61 L 424 211 C 455 228 455 284 424 301 L 368 331 L 94 154 C 80 146 72 132 72 116 Z"
+      fill="#8591FF"
+    />
   {:else if name === 'verified'}
     <path
       d="M8 1.5l1.7 1.1 2-.2.8 1.9 1.7 1.1-.4 2 .4 2-1.7 1.1-.8 1.9-2-.2L8 14.5l-1.7-1.1-2 .2-.8-1.9-1.7-1.1.4-2-.4-2 1.7-1.1.8-1.9 2 .2L8 1.5Z"

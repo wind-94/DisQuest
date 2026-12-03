@@ -23,6 +23,10 @@
     <div class="dropdown-empty">
       {catalogState.catalogError}
     </div>
+  {:else if catalogState.catalogCount === 0}
+    <div class="dropdown-empty">
+      Game index is empty — click Refresh to load Discord games.
+    </div>
   {:else if catalogState.searchResults.length === 0}
     <div class="dropdown-empty">
       No games found matching "{query.trim()}"

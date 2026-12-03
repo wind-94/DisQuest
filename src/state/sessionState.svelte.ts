@@ -413,20 +413,27 @@ class SessionState {
       const now = Date.now();
       const finished: ActiveSession[] = [];
       const stillActive: ActiveSession[] = [];
+      let changed = false;
 
       for (const session of this.activeSessions) {
         const elapsed = Math.floor((now - session.startedAtMs) / 1000);
         if (session.durationSeconds !== null && elapsed >= session.durationSeconds) {
           finished.push(session);
-        } else {
+          changed = true;
+        } else if (elapsed !== session.elapsedSeconds) {
           stillActive.push({
             ...session,
             elapsedSeconds: elapsed
           });
+          changed = true;
+        } else {
+          stillActive.push(session);
         }
       }
 
-      this.activeSessions = stillActive;
+      if (changed) {
+        this.activeSessions = stillActive;
+      }
 
       for (const done of finished) {
         if (isTauriRuntime()) {

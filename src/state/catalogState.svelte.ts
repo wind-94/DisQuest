@@ -191,11 +191,42 @@ class CatalogState {
 
   addCustomGame(name: string, exePath: string, appId?: string): void {
     const cleanName = name.trim();
-    const normalizedExe = exePath.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    const normalizedExe = exePath
+      .trim()
+      .replace(/\\/g, '/')
+      .replace(/^(\.\/)+/, '')
+      .replace(/^\/+/, '');
     const exeWithExt = normalizedExe.toLowerCase().endsWith('.exe')
       ? normalizedExe
       : `${normalizedExe}.exe`;
-    const id = appId?.trim() || `custom-${Date.now()}`;
+
+    let id = appId?.trim() || `custom-${Date.now()}`;
+    if (!appId?.trim()) {
+      while (this.isInMyList(id)) {
+        id = `${id}-1`;
+      }
+    }
+
+    const existing = this.myGames.find((game) => game.id === id);
+    if (existing) {
+      const hasExe = existing.executables.some(
+        (exe) => exe.name.toLowerCase() === exeWithExt.toLowerCase()
+      );
+      if (!hasExe) {
+        const updatedGame: DetectableGame = {
+          ...existing,
+          executables: [
+            ...existing.executables,
+            { os: 'win32', name: exeWithExt, isLauncher: false }
+          ]
+        };
+        this.myGames = this.myGames.map((game) => (game.id === id ? updatedGame : game));
+        this.persistSavedGames();
+      }
+      this.setSelectedExe(id, exeWithExt);
+      this.selectedGameId = id;
+      return;
+    }
 
     const customEntry: DetectableGame = {
       id,

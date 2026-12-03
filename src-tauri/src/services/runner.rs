@@ -175,6 +175,11 @@ impl RunnerService {
 
         if let Some(mut entry) = removed {
             entry.shutdown(clean_files);
+        } else if clean_files {
+            let game_dir = self.games_dir.join(sanitize_segment(game_id));
+            if game_dir.exists() {
+                let _ = fs::remove_dir_all(game_dir);
+            }
         }
 
         Ok(())
@@ -233,6 +238,14 @@ fn ensure_base_runner_exact(base_runner: &Path) -> Result<(), String> {
         .map_err(|err| format!("Failed to write base runner: {err}"))
 }
 
+fn ensure_base_runner_size(base_runner: &Path) -> Result<(), String> {
+    if matches!(fs::metadata(base_runner), Ok(meta) if meta.len() == DUMMY_RUNNER_BYTES.len() as u64)
+    {
+        return Ok(());
+    }
+    ensure_base_runner_exact(base_runner)
+}
+
 fn materialize_runner(base_runner: &Path, target_exe: &Path) -> Result<(), String> {
     let already_valid = match fs::metadata(target_exe) {
         Ok(meta) => meta.len() == DUMMY_RUNNER_BYTES.len() as u64,
@@ -242,7 +255,7 @@ fn materialize_runner(base_runner: &Path, target_exe: &Path) -> Result<(), Strin
         return Ok(());
     }
 
-    ensure_base_runner_exact(base_runner)?;
+    ensure_base_runner_size(base_runner)?;
 
     if target_exe.exists() {
         let _ = fs::remove_file(target_exe);

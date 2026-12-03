@@ -36,7 +36,8 @@ class SettingsState {
   cacheClearedAt = $state<string | null>(null);
 
   constructor() {
-    this.syncToSession();
+    this.syncDefaultsToSession();
+    this.syncFlagsToSession();
   }
 
   setDefaultPreset(preset: DurationPresetKey): void {
@@ -54,7 +55,7 @@ class SettingsState {
 
   toggleSetting(key: 'autoCleanTempFiles' | 'autoCheckDiscord' | 'enableLocalRpc'): void {
     this.values[key] = !this.values[key];
-    this.syncToSession();
+    this.syncFlagsToSession();
     this.persist();
   }
 
@@ -68,13 +69,17 @@ class SettingsState {
 
   resetDefaults(): void {
     this.values = { ...DEFAULT_SETTINGS };
-    this.syncToSession();
+    this.syncDefaultsToSession();
+    this.syncFlagsToSession();
     this.persist();
   }
 
-  private syncToSession(): void {
+  private syncDefaultsToSession(): void {
     sessionState.setPreset(this.values.defaultPreset);
     sessionState.setCustomMinutes(this.values.defaultCustomMinutes);
+  }
+
+  private syncFlagsToSession(): void {
     sessionState.syncBehaviorFlags({
       autoCleanTempFiles: this.values.autoCleanTempFiles,
       autoCheckDiscord: this.values.autoCheckDiscord,

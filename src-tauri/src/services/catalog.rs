@@ -148,8 +148,19 @@ impl CatalogService {
     }
 
     pub async fn refresh_from_discord(&self) -> Result<CatalogStatus, String> {
-        let mut combined = self.fetch_raw_list(DISCORD_DETECTABLE_URL).await?;
-        if let Ok(non_games) = self.fetch_raw_list(DISCORD_NON_GAMES_URL).await {
+        let http_games = self.http.clone();
+        let http_non_games = self.http.clone();
+        let games_task = tauri::async_runtime::spawn(async move {
+            fetch_raw_list(&http_games, DISCORD_DETECTABLE_URL).await
+        });
+        let non_games_task = tauri::async_runtime::spawn(async move {
+            fetch_raw_list(&http_non_games, DISCORD_NON_GAMES_URL).await
+        });
+
+        let mut combined = games_task
+            .await
+            .map_err(|err| format!("Catalog fetch task failed: {err}"))??;
+        if let Ok(Ok(non_games)) = non_games_task.await {
             combined.extend(non_games);
         }
 
@@ -164,24 +175,6 @@ impl CatalogService {
         Ok(self.status())
     }
 
-    async fn fetch_raw_list(&self, url: &str) -> Result<Vec<RawDetectableApp>, String> {
-        let response = self
-            .http
-            .get(url)
-            .send()
-            .await
-            .map_err(|err| format!("Failed to reach Discord API: {err}"))?;
-
-        if !response.status().is_success() {
-            return Err(format!("Discord API returned HTTP {}", response.status()));
-        }
-
-        response
-            .json::<Vec<RawDetectableApp>>()
-            .await
-            .map_err(|err| format!("Failed to parse Discord catalog: {err}"))
-    }
-
     pub fn clear_cache(&self) -> Result<CatalogStatus, String> {
         self.wait_until_loaded();
         if self.cache_file.exists() {
@@ -193,6 +186,26 @@ impl CatalogService {
         }
         Ok(self.status())
     }
+}
+
+async fn fetch_raw_list(
+    http: &reqwest::Client,
+    url: &str,
+) -> Result<Vec<RawDetectableApp>, String> {
+    let response = http
+        .get(url)
+        .send()
+        .await
+        .map_err(|err| format!("Failed to reach Discord API: {err}"))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Discord API returned HTTP {}", response.status()));
+    }
+
+    response
+        .json::<Vec<RawDetectableApp>>()
+        .await
+        .map_err(|err| format!("Failed to parse Discord catalog: {err}"))
 }
 
 fn filter_windows_games(raw_apps: Vec<RawDetectableApp>) -> Vec<DetectableGame> {

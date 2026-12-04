@@ -60,15 +60,6 @@
 
 ## How It Works
 
-```mermaid
-flowchart LR
-    API["Discord Detectable APIs"] -->|12h sync + cache| Catalog["data/catalog.json"]
-    UI["DisQuest UI (Svelte 5)"] -->|Start Quest / Queue| Backend["Rust Runner (Tauri v2)"]
-    Catalog --> UI
-    Backend -->|Hard-link runner.exe| Temp["data/games/{id}/{exe}"]
-    Temp -->|OS Process Detection| Discord["Discord Desktop Client"]
-```
-
 1. **Catalog Sync:** Fetches and indexes Windows-compatible entries from Discord's detectable endpoints in `data/catalog.json`.
 2. **Dummy Runner:** Materializes a hard-linked copy of `data/runner.exe` at the game's expected executable path inside `data/games/` and assigns it to a Windows Job Object.
 3. **Pure Process Detection:** Discord detects the running executable via standard OS process scanning and counts Quest time without modifying Discord files or touching your account token.

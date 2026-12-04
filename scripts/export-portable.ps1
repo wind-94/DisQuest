@@ -12,23 +12,19 @@ try {
     if (Test-Path $nodeDir) { $env:Path = "$nodeDir;$env:Path" }
     if (Test-Path $cargoBin) { $env:Path = "$cargoBin;$env:Path" }
 
-    Write-Host '[1/3] Building frontend...'
-    npm run build
-    if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
-
-    Write-Host '[2/3] Building DisQuest.exe (release)...'
+    Write-Host '[1/2] Building DisQuest.exe (release with bundled frontend)...'
     $vcvars = 'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat'
     if (-not (Get-Command link.exe -ErrorAction SilentlyContinue) -and (Test-Path $vcvars)) {
-        cmd /c "call `"$vcvars`" >nul && cargo build --release --manifest-path src-tauri\Cargo.toml"
+        cmd /c "call `"$vcvars`" >nul && npx tauri build --no-bundle"
     } else {
-        cargo build --release --manifest-path src-tauri\Cargo.toml
+        npx tauri build --no-bundle
     }
-    if ($LASTEXITCODE -ne 0) { throw 'Rust release build failed.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Tauri release build failed.' }
 
     $exeSrc = Join-Path $root 'src-tauri\target\release\DisQuest.exe'
     if (-not (Test-Path $exeSrc)) { throw "Missing built binary at $exeSrc" }
 
-    Write-Host '[3/3] Packaging portable DisQuest folder...'
+    Write-Host '[2/2] Packaging portable DisQuest folder...'
     $releaseDir = Join-Path $root 'release'
     $stagingRoot = Join-Path $releaseDir 'DisQuest'
     $zipPath = Join-Path $releaseDir "DisQuest-v$version-win64.zip"

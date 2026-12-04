@@ -5,6 +5,8 @@ src-tauri/gen/
 runner-win/target/
 portable_data/
 data/
+release/
+*.zip
 *.local
 .DS_Store
 Thumbs.db

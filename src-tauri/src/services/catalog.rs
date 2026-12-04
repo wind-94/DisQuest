@@ -49,7 +49,7 @@ pub struct CatalogService {
 impl CatalogService {
     pub fn new(cache_file: PathBuf) -> Arc<Self> {
         let http = reqwest::Client::builder()
-            .user_agent("DisQuest/0.1")
+            .user_agent("DisQuest/1.0")
             .timeout(Duration::from_secs(20))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());

@@ -30,6 +30,10 @@
 
 ---
 
+<div align="center">
+  <img src="docs/preview.png" alt="DisQuest App Screenshot" width="800" />
+</div>
+
 ## Highlights
 
 | Feature | What It Does |
